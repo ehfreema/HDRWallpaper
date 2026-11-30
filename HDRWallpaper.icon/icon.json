@@ -2,12 +2,25 @@
   "fill" : {
     "linear-gradient" : [
       "display-p3:0.85375,0.23307,1.00000,1.00000",
-      "display-p3:0.97298,0.65468,0.37896,1.00000"
+      "display-p3:0.97298,0.74282,0.00000,1.00000"
     ]
   },
   "groups" : [
     {
       "layers" : [
+        {
+          "blend-mode" : "normal",
+          "glass" : true,
+          "image-name" : "SVG Image.svg",
+          "name" : "SVG Image",
+          "position" : {
+            "scale" : 30,
+            "translation-in-points" : [
+              0,
+              0
+            ]
+          }
+        },
         {
           "hidden" : true,
           "image-name" : "SVG Image 2.svg",
@@ -17,39 +30,6 @@
             "translation-in-points" : [
               -176,
               324
-            ]
-          }
-        },
-        {
-          "image-name" : "SVG Image 4.svg",
-          "name" : "SVG Image 4",
-          "position" : {
-            "scale" : 30,
-            "translation-in-points" : [
-              0,
-              0
-            ]
-          }
-        },
-        {
-          "image-name" : "microbe.circle.svg",
-          "name" : "microbe.circle",
-          "position" : {
-            "scale" : 30,
-            "translation-in-points" : [
-              0,
-              0
-            ]
-          }
-        },
-        {
-          "image-name" : "Image 4.svg",
-          "name" : "Image 4",
-          "position" : {
-            "scale" : 30,
-            "translation-in-points" : [
-              0,
-              0
             ]
           }
         }
