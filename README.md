@@ -2,7 +2,10 @@
 
 macOS renders wallpapers in SDR. This renders HDR photo wallpapers in HDR.
 
-Set wallpapers in System Settings as usual. When one is an HDR photo, it's shown in HDR.
+Set wallpapers in System Settings as usual. These are shown in HDR:
+
+- Gain-map JPEG or HEIC (iPhone, Lightroom, ISO 21496-1)
+- PQ or HLG images (HEIC, AVIF)
 
 ## Requirements
 
