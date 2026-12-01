@@ -9,7 +9,7 @@ rm -rf "$APP"
 mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources" build/obj
 
 for arch in arm64 x86_64; do
-  xcrun swiftc -O -swift-version 5 -parse-as-library \
+  xcrun swiftc -O -swift-version 5 \
     -target $arch-apple-macos15.0 Sources/*.swift -o build/obj/$arch
 done
 lipo -create build/obj/arm64 build/obj/x86_64 -output "$BIN"
@@ -22,8 +22,6 @@ codesign --force --sign - "$APP" 2>/dev/null
 echo "Built $APP"
 
 if [[ "$1" == "--install" ]]; then
-  osascript -e 'quit app "HDR Wallpaper"' 2>/dev/null || true
-  sleep 1
   rm -rf "/Applications/HDR Wallpaper.app"
   cp -R "$APP" /Applications/
   open "/Applications/HDR Wallpaper.app"

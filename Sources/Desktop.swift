@@ -1,34 +1,24 @@
 import AppKit
 
-/// Source of truth is the native macOS wallpaper. We read it, write it through the
-/// public API, and only draw an HDR overlay when the native choice is an HDR still.
-@MainActor final class Desktop: ObservableObject {
-    struct State: Equatable {
-        var url: URL?
-        var mode: FillMode
-        var color: NSColor
-    }
-
-    struct Screen: Identifiable, Equatable {
-        let id: CGDirectDisplayID
-        let name: String
-    }
-
-    @Published private(set) var states: [CGDirectDisplayID: State] = [:]
-    @Published private(set) var screens: [Screen] = []
-    @Published var selected: CGDirectDisplayID = CGMainDisplayID()
+/// Mirrors the native wallpaper: draws an HDR copy of it on each screen whose
+/// wallpaper is an HDR still, and reports when there's nothing left to draw.
+@MainActor final class Desktop {
+    /// Called once no screen needs HDR, so the process can exit.
+    var onIdle: () -> Void = {}
 
     private var overlays: [CGDirectDisplayID: OverlayWindow] = [:]
     private var timer: Timer?
     private var observers: [NSObjectProtocol] = []
+    private var idleChecks = 0
 
-    var current: State? { states[selected] }
+    /// Returns false if no screen needs HDR right now.
+    func start() -> Bool {
+        sync()
+        guard showing else { return false }
 
-    func start() {
-        poll()
-        // There is no public "wallpaper changed" notification, so poll cheaply.
+        // No public "wallpaper changed" notification; this only runs while HDR is on screen.
         let t = Timer(timeInterval: 1, repeats: true) { [weak self] _ in
-            MainActor.assumeIsolated { self?.poll() }
+            MainActor.assumeIsolated { self?.sync() }
         }
         t.tolerance = 0.25
         RunLoop.main.add(t, forMode: .common)
@@ -42,71 +32,40 @@ import AppKit
         ]
         observers = events.map { center, name in
             center.addObserver(forName: name, object: nil, queue: .main) { [weak self] _ in
-                MainActor.assumeIsolated { self?.poll() }
+                MainActor.assumeIsolated { self?.sync() }
             }
         }
+        return true
     }
 
-    func poll() {
+    private var showing: Bool { overlays.values.contains(where: \.isShowing) }
+
+    private func sync() {
         let ws = NSWorkspace.shared
-        var s: [CGDirectDisplayID: State] = [:]
-        for screen in NSScreen.screens {
-            let o = ws.desktopImageOptions(for: screen) ?? [:]
-            s[screen.displayID] = State(url: ws.desktopImageURL(for: screen), mode: FillMode(o), color: o[.fillColor] as? NSColor ?? .black)
-        }
-        let sc = NSScreen.screens.map { Screen(id: $0.displayID, name: $0.localizedName) }
-        if sc != screens { screens = sc }
-        if !sc.contains(where: { $0.id == selected }) { selected = sc.first?.id ?? CGMainDisplayID() }
-        if s != states { states = s }
-        syncOverlays()
-    }
-
-    // MARK: Writing through the native API
-
-    private func write(_ url: URL, _ mode: FillMode, _ color: NSColor) {
-        guard let screen = NSScreen.screens.first(where: { $0.displayID == selected }) else { return }
-        var o = mode.options
-        o[.fillColor] = color
-        try? NSWorkspace.shared.setDesktopImageURL(url, for: screen, options: o)
-        poll()
-    }
-
-    func set(_ url: URL) { write(url, current?.mode ?? .fill, current?.color ?? .black) }
-
-    func set(mode: FillMode) {
-        guard let c = current, let u = c.url else { return }
-        write(u, mode, c.color)
-    }
-
-    func set(color: NSColor) {
-        guard let c = current, let u = c.url else { return }
-        write(u, c.mode, color)
-    }
-
-    // MARK: Overlays
-
-    private func syncOverlays() {
         let screens = NSScreen.screens
         for screen in screens {
             let id = screen.displayID
-            let st = states[id]
-            let show = screen.maximumPotentialExtendedDynamicRangeColorComponentValue > 1 && ImageInfo.isOverlayable(st?.url)
-            if show, let st, let url = st.url {
-                let w = overlays[id] ?? {
-                    let w = OverlayWindow(screen: screen)
-                    overlays[id] = w
-                    return w
-                }()
-                if w.frame != screen.frame { w.setFrame(screen.frame, display: true) }
-                w.show(url: url, mode: st.mode, color: st.color)
-            } else {
+            let url = ws.desktopImageURL(for: screen)
+            guard screen.maximumPotentialExtendedDynamicRangeColorComponentValue > 1,
+                  ImageInfo.isOverlayable(url), let url
+            else {
                 overlays[id]?.hide()
+                continue
             }
+            let o = ws.desktopImageOptions(for: screen) ?? [:]
+            let w = overlays[id] ?? OverlayWindow(screen: screen)
+            overlays[id] = w
+            if w.frame != screen.frame { w.setFrame(screen.frame, display: true) }
+            w.show(url: url, mode: FillMode(o), color: o[.fillColor] as? NSColor ?? .black)
         }
         for (id, w) in overlays where !screens.contains(where: { $0.displayID == id }) {
             w.orderOut(nil)
             overlays[id] = nil
         }
+
+        // Two idle checks in a row, so a wallpaper mid-change doesn't end the process.
+        idleChecks = showing ? 0 : idleChecks + 1
+        if timer != nil, idleChecks >= 2 { onIdle() }
     }
 
     /// Fades HDR out on quit so the switch back to the SDR wallpaper is seamless.
@@ -145,6 +104,7 @@ final class OverlayWindow: NSWindow {
     override var canBecomeMain: Bool { false }
 
     private var target: CGFloat = 0
+    var isShowing: Bool { target == 1 }
 
     func show(url: URL, mode: FillMode, color: NSColor) {
         let appearing = target == 0
