@@ -1,61 +1,51 @@
 import AppKit
+import ServiceManagement
 
-let label = "local.hdrwallpaper"
-let home = FileManager.default.homeDirectoryForCurrentUser
-let store = home.appendingPathComponent("Library/Application Support/com.apple.wallpaper/Store/Index.plist")
-let agentPlist = home.appendingPathComponent("Library/LaunchAgents/\(label).plist")
-
-/// launchd starts us at login and whenever the wallpaper changes.
-/// We stay running only while an HDR wallpaper is on screen.
-func installAgent() {
-    let plist: [String: Any] = [
-        "Label": label,
-        "ProgramArguments": [Bundle.main.executablePath!],
-        "AssociatedBundleIdentifiers": [label],
-        "RunAtLoad": true,
-        "WatchPaths": [store.path],
-        "ThrottleInterval": 1,
-        "ProcessType": "Interactive",
-    ]
-    let data = try! PropertyListSerialization.data(fromPropertyList: plist, format: .xml, options: 0)
-    let domain = "gui/\(getuid())"
-    if (try? Data(contentsOf: agentPlist)) != data {
-        launchctl("bootout", "\(domain)/\(label)")
-        try? FileManager.default.createDirectory(at: agentPlist.deletingLastPathComponent(), withIntermediateDirectories: true)
-        try? data.write(to: agentPlist)
-    }
-    launchctl("bootstrap", domain, agentPlist.path)
-    launchctl("kickstart", "-k", "\(domain)/\(label)")
-}
-
-func launchctl(_ args: String...) {
-    let p = Process()
-    p.executableURL = URL(fileURLWithPath: "/bin/launchctl")
-    p.arguments = args
-    p.standardOutput = FileHandle.nullDevice
-    p.standardError = FileHandle.nullDevice
-    try? p.run()
-    p.waitUntilExit()
-}
-
-@MainActor final class AppDelegate: NSObject, NSApplicationDelegate {
-    let desktop = Desktop()
+@MainActor final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
+    private let desktop = Desktop()
+    private let item = NSStatusBar.system.statusItem(withLength: NSStatusItem.squareLength)
+    private let loginItem = NSMenuItem(title: "Open at Login", action: #selector(toggleLogin), keyEquivalent: "")
 
     func applicationDidFinishLaunching(_ n: Notification) {
-        desktop.onIdle = { NSApp.terminate(nil) }
-        if !desktop.start() { exit(0) }
+        if !UserDefaults.standard.bool(forKey: "launched") {
+            UserDefaults.standard.set(true, forKey: "launched")
+            try? SMAppService.mainApp.register()
+        }
+
+        let image = NSImage(systemSymbolName: "photo", accessibilityDescription: "HDR Wallpaper")
+        image?.isTemplate = true
+        item.button?.image = image
+
+        let menu = NSMenu()
+        menu.delegate = self
+        loginItem.target = self
+        menu.addItem(loginItem)
+        menu.addItem(.separator())
+        menu.addItem(NSMenuItem(title: "Quit HDR Wallpaper", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q"))
+        item.menu = menu
+
+        // Dimmed while no HDR wallpaper is on screen.
+        item.button?.appearsDisabled = true
+        desktop.onActiveChange = { [weak self] active in self?.item.button?.appearsDisabled = !active }
+        desktop.start()
+    }
+
+    func menuNeedsUpdate(_ menu: NSMenu) {
+        loginItem.state = SMAppService.mainApp.status == .enabled ? .on : .off
+    }
+
+    @objc private func toggleLogin() {
+        if SMAppService.mainApp.status == .enabled {
+            try? SMAppService.mainApp.unregister()
+        } else {
+            try? SMAppService.mainApp.register()
+        }
     }
 
     func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
         desktop.fadeOutAll { NSApp.reply(toApplicationShouldTerminate: true) }
         return .terminateLater
     }
-}
-
-// Opened by the user: hand off to launchd and quit.
-guard ProcessInfo.processInfo.environment["XPC_SERVICE_NAME"] == label else {
-    installAgent()
-    exit(0)
 }
 
 let app = NSApplication.shared

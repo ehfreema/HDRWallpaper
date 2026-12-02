@@ -1,28 +1,30 @@
 import AppKit
 
 /// Mirrors the native wallpaper: draws an HDR copy of it on each screen whose
-/// wallpaper is an HDR still, and reports when there's nothing left to draw.
+/// wallpaper is an HDR still. Idle otherwise.
 @MainActor final class Desktop {
-    /// Called once no screen needs HDR, so the process can exit.
-    var onIdle: () -> Void = {}
+    /// Called with true while HDR is on screen, false when idle.
+    var onActiveChange: (Bool) -> Void = { _ in }
+    private(set) var active = false
 
     private var overlays: [CGDirectDisplayID: OverlayWindow] = [:]
-    private var timer: Timer?
     private var observers: [NSObjectProtocol] = []
-    private var idleChecks = 0
+    private var storeWatch: DispatchSourceFileSystemObject?
 
-    /// Returns false if no screen needs HDR right now.
-    func start() -> Bool {
-        sync()
-        guard showing else { return false }
-
-        // No public "wallpaper changed" notification; this only runs while HDR is on screen.
-        let t = Timer(timeInterval: 1, repeats: true) { [weak self] _ in
-            MainActor.assumeIsolated { self?.sync() }
+    func start() {
+        // macOS rewrites this folder's Index.plist whenever the wallpaper changes.
+        let store = FileManager.default.homeDirectoryForCurrentUser
+            .appendingPathComponent("Library/Application Support/com.apple.wallpaper/Store")
+        let fd = open(store.path, O_EVTONLY)
+        if fd >= 0 {
+            let src = DispatchSource.makeFileSystemObjectSource(fileDescriptor: fd, eventMask: .write, queue: .main)
+            src.setEventHandler { [weak self] in
+                MainActor.assumeIsolated { self?.syncSoon() }
+            }
+            src.setCancelHandler { close(fd) }
+            src.resume()
+            storeWatch = src
         }
-        t.tolerance = 0.25
-        RunLoop.main.add(t, forMode: .common)
-        timer = t
 
         let ws = NSWorkspace.shared.notificationCenter
         let events: [(NotificationCenter, Notification.Name)] = [
@@ -32,13 +34,21 @@ import AppKit
         ]
         observers = events.map { center, name in
             center.addObserver(forName: name, object: nil, queue: .main) { [weak self] _ in
+                MainActor.assumeIsolated { self?.syncSoon() }
+            }
+        }
+        sync()
+    }
+
+    /// The store can land slightly before NSWorkspace reports the new wallpaper.
+    private func syncSoon() {
+        sync()
+        for delay in [0.2, 1.0] {
+            DispatchQueue.main.asyncAfter(deadline: .now() + delay) { [weak self] in
                 MainActor.assumeIsolated { self?.sync() }
             }
         }
-        return true
     }
-
-    private var showing: Bool { overlays.values.contains(where: \.isShowing) }
 
     private func sync() {
         let ws = NSWorkspace.shared
@@ -63,9 +73,11 @@ import AppKit
             overlays[id] = nil
         }
 
-        // Two idle checks in a row, so a wallpaper mid-change doesn't end the process.
-        idleChecks = showing ? 0 : idleChecks + 1
-        if timer != nil, idleChecks >= 2 { onIdle() }
+        let now = overlays.values.contains(where: \.isShowing)
+        if now != active {
+            active = now
+            onActiveChange(now)
+        }
     }
 
     /// Fades HDR out on quit so the switch back to the SDR wallpaper is seamless.

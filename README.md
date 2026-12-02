@@ -18,8 +18,6 @@ Set wallpapers in System Settings as usual. These are shown in HDR:
 ./build.sh --install
 ```
 
-Turn off in System Settings → General → Login Items & Extensions.
-
 ## Limitations
 
 - Mission Control, switching Spaces and the lock screen show the SDR wallpaper, because macOS draws those itself.

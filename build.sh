@@ -22,6 +22,7 @@ codesign --force --sign - "$APP" 2>/dev/null
 echo "Built $APP"
 
 if [[ "$1" == "--install" ]]; then
+  osascript -e 'quit app "HDR Wallpaper"' 2>/dev/null || true
   rm -rf "/Applications/HDR Wallpaper.app"
   cp -R "$APP" /Applications/
   open "/Applications/HDR Wallpaper.app"
