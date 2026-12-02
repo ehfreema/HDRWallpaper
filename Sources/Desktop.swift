@@ -79,16 +79,6 @@ import AppKit
             onActiveChange(now)
         }
     }
-
-    /// Fades HDR out on quit so the switch back to the SDR wallpaper is seamless.
-    func fadeOutAll(_ done: @escaping @MainActor () -> Void) {
-        let visible = overlays.values.filter(\.isVisible)
-        guard !visible.isEmpty else { return done() }
-        NSAnimationContext.runAnimationGroup({ c in
-            c.duration = 0.3
-            visible.forEach { $0.animator().alphaValue = 0 }
-        }, completionHandler: { MainActor.assumeIsolated { done() } })
-    }
 }
 
 // MARK: - Overlay window
@@ -107,7 +97,6 @@ final class OverlayWindow: NSWindow {
         hasShadow = false
         isReleasedWhenClosed = false
         animationBehavior = .none
-        alphaValue = 0
         contentView = wall
         setFrame(screen.frame, display: false)
     }
@@ -115,42 +104,32 @@ final class OverlayWindow: NSWindow {
     override var canBecomeKey: Bool { false }
     override var canBecomeMain: Bool { false }
 
-    private var target: CGFloat = 0
-    var isShowing: Bool { target == 1 }
+    private(set) var isShowing = false
 
+    // Changes are instant, like the native wallpaper's. Fading EDR content
+    // through partial transparency briefly darkens it.
     func show(url: URL, mode: FillMode, color: NSColor) {
-        let appearing = target == 0
         if url != shownURL {
             shownURL = url
-            wall.show(NSImage(contentsOf: url), mode: mode, color: color, animated: !appearing)
-        } else {
-            wall.update(mode: mode, color: color)
+            wall.show(NSImage(contentsOf: url))
         }
-        guard appearing else { return }
-        target = 1
-        orderFront(nil)
-        NSAnimationContext.runAnimationGroup { c in
-            c.duration = 0.5
-            animator().alphaValue = 1
+        wall.update(mode: mode, color: color)
+        if !isShowing {
+            isShowing = true
+            orderFront(nil)
         }
     }
 
     func hide() {
-        guard target == 1 else { return }
-        target = 0
-        NSAnimationContext.runAnimationGroup({ c in
-            c.duration = 0.5
-            animator().alphaValue = 0
-        }, completionHandler: { [weak self] in
-            guard let self, self.target == 0 else { return }
-            self.orderOut(nil)
-            self.shownURL = nil
-            self.wall.show(nil, mode: .fill, color: .clear, animated: false)
-        })
+        guard isShowing else { return }
+        isShowing = false
+        orderOut(nil)
+        shownURL = nil
+        wall.show(nil)
     }
 }
 
-// MARK: - HDR image view with native fill modes + crossfade
+// MARK: - HDR image view with native fill modes
 
 final class WallView: NSView {
     private var imageView: NSImageView?
@@ -172,30 +151,17 @@ final class WallView: NSView {
         needsLayout = true
     }
 
-    func show(_ image: NSImage?, mode: FillMode, color: NSColor, animated: Bool) {
-        update(mode: mode, color: color)
-        let old = imageView
-        guard let image else {
-            old?.removeFromSuperview()
-            imageView = nil
-            return
-        }
+    func show(_ image: NSImage?) {
+        imageView?.removeFromSuperview()
+        imageView = nil
+        guard let image else { return }
         let iv = NSImageView()
         iv.image = image
         iv.imageScaling = .scaleAxesIndependently
         iv.preferredImageDynamicRange = .high
-        iv.frame = rect(for: image)
-        iv.alphaValue = animated ? 0 : 1
         addSubview(iv)
         imageView = iv
-        if animated {
-            NSAnimationContext.runAnimationGroup({ c in
-                c.duration = 0.5
-                iv.animator().alphaValue = 1
-            }, completionHandler: { old?.removeFromSuperview() })
-        } else {
-            old?.removeFromSuperview()
-        }
+        needsLayout = true
     }
 
     override func layout() {

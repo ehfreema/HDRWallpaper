@@ -42,10 +42,6 @@ import ServiceManagement
         }
     }
 
-    func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
-        desktop.fadeOutAll { NSApp.reply(toApplicationShouldTerminate: true) }
-        return .terminateLater
-    }
 }
 
 let app = NSApplication.shared
